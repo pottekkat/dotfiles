@@ -5,14 +5,30 @@ onboarding = false
 [theme]
 name = "catppuccin"
 
+# catppuccin mocha's base is #1e1e2e and its surface0 is #313244, and herdr
+# draws the focused sidebar row in surface0. Fourteen points of lightness apart
+# is not enough to see on this panel, so the selected agent reads as unselected.
+# These two keys are the only documented way to change it; a token style table
+# in [ui.sidebar.agents] cannot touch a row background.
+#
+#   active_row_bg - the active workspace and the FOCUSED agent row.
+#   selection_bg  - the navigate-mode cursor row (prefix+g), which has to stay
+#                   distinguishable from the focused row while both are visible.
+#
+# surface1 / surface2 from the same palette, so this is still catppuccin.
+[theme.custom]
+active_row_bg = "#45475a"
+selection_bg = "#585b70"
+surface_dim = "#45475a"
+
 # The divider between the sidebar and the panes is drawn in surface_dim
 # (ui/sidebar.rs:974), and catppuccin's surface_dim is #1e1e2e, the same color
 # as the background, so the line is invisible until navigate mode turns it the
 # accent color. surface1 is light enough to see and still dark enough for the
 # few places surface_dim is used as a panel background.
-# TEMP-THEME-OVERRIDE-DISABLED - restore by uncommenting the two lines below.
-# [theme.custom]
-# surface_dim = "#45475a"
+# surface_dim is set in the [theme.custom] block above, alongside the row
+# colors - one table, because a second [theme.custom] is a TOML duplicate-key
+# error.
 
 # herdr ships with notifications off, so nothing fired until this block existed.
 # "herdr" draws the toast inside the TUI, which is what makes prefix+o work:
@@ -120,14 +136,15 @@ description = "focus pane right (nvim-aware)"
 # the agent name is blue. `tab` is deliberately the quiet one, since it is the
 # least useful of the three, but overlay0 was too close to the background to
 # read at all.
+#
+# This matters more now that active_row_bg is a light surface1: the dimmed
+# agent name was already the hardest thing to read, and on the lighter selected
+# row it disappears outright. dim = false plus an explicit fg fixes both the
+# selected and the unselected rows at once.
 [ui.sidebar.agents]
-# TEMP-THEME-OVERRIDE-DISABLED - restore by swapping the two bare-token rows
-# below for these styled rows, which carry the catppuccin mocha hex values:
-#   ["state_icon", "workspace", { token = "tab", fg = "#a6adc8", dim = false }],
-#   [{ token = "agent", fg = "#89b4fa", bold = true, dim = false }],
 rows = [
-  ["state_icon", "workspace", "tab"],
-  ["agent"],
+  ["state_icon", "workspace", { token = "tab", fg = "#a6adc8", dim = false }],
+  [{ token = "agent", fg = "#89b4fa", bold = true, dim = false }],
 ]
 
 # Root for worktree checkouts created by `herdr worktree create` without --path.
