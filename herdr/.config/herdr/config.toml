@@ -21,6 +21,14 @@ active_row_bg = "#45475a"
 selection_bg = "#585b70"
 surface_dim = "#45475a"
 
+# The sidebar footer hints ("new", "menu") and the panel headers are drawn in
+# the overlay tokens, and mocha's overlay0 (#6c7086) sits close enough to the
+# panel background to read as decoration rather than text. Lift both one step
+# up the same ramp - overlay0 takes overlay1's value, overlay1 takes
+# overlay2's - so the hints are legible without inventing colors off-palette.
+overlay0 = "#7f849c"
+overlay1 = "#9399b2"
+
 # The divider between the sidebar and the panes is drawn in surface_dim
 # (ui/sidebar.rs:974), and catppuccin's surface_dim is #1e1e2e, the same color
 # as the background, so the line is invisible until navigate mode turns it the
