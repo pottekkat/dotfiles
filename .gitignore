@@ -4,3 +4,13 @@
 tmux/.config/tmux/plugins/
 herdr/.config/herdr/sessions/
 herdr/.config/herdr/.plugins.lock
+
+# Machine-local files that must never be published (this repo is public).
+gh/.config/gh/hosts.yml
+git/.config/git/config.local
+ssh/.ssh/config.local
+*.theme-bak
+
+# herdr runtime state
+herdr/.config/herdr/plugins.json
+herdr/.config/herdr/release-notes.json

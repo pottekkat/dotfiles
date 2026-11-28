@@ -122,7 +122,7 @@ alias drmc=drmc-fn
 alias git-unlock='rm -f .git/index.lock && echo "Removed .git/index.lock"'
 
 # pnpm
-export PNPM_HOME="/Users/pottekkat/Library/pnpm"
+export PNPM_HOME="$HOME/Library/pnpm"
 case ":$PATH:" in
   *":$PNPM_HOME:"*) ;;
   *) export PATH="$PNPM_HOME:$PATH" ;;
@@ -135,14 +135,26 @@ export PATH="/opt/homebrew/opt/sqlite/bin:$PATH"
 # . "$HOME/Library/Application Support/enchanted/bin/env"
 export PATH="/opt/homebrew/opt/postgresql@15/bin:$PATH"
 
-. "$HOME/.local/bin/env"
+# Each of these is guarded so the same file works on a fresh machine, on the
+# Mac and on the Linux box, whichever tools happen to be installed there.
+[ -f "$HOME/.local/bin/env" ] && . "$HOME/.local/bin/env"
 
-# The next line updates PATH for the Google Cloud SDK.
-if [ -f '/Users/pottekkat/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/pottekkat/google-cloud-sdk/path.zsh.inc'; fi
+[ -f "$HOME/.atuin/bin/env" ] && . "$HOME/.atuin/bin/env"
+command -v atuin >/dev/null && eval "$(atuin init zsh)"
 
-# The next line enables shell command completion for gcloud.
-if [ -f '/Users/pottekkat/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/pottekkat/google-cloud-sdk/completion.zsh.inc'; fi
+# Google Cloud SDK: PATH and completion.
+[ -f "$HOME/google-cloud-sdk/path.zsh.inc" ] && . "$HOME/google-cloud-sdk/path.zsh.inc"
+[ -f "$HOME/google-cloud-sdk/completion.zsh.inc" ] && . "$HOME/google-cloud-sdk/completion.zsh.inc"
 
-. "$HOME/.atuin/bin/env"
+# Railway CLI
+[ -f "$HOME/.railway/env" ] && . "$HOME/.railway/env"
 
-eval "$(atuin init zsh)"
+# flyctl
+if [ -d "$HOME/.fly" ]; then
+  export FLYCTL_INSTALL="$HOME/.fly"
+  export PATH="$FLYCTL_INSTALL/bin:$PATH"
+fi
+
+# User-level binaries (Antigravity CLI and others install here). In .zshrc,
+# not .zprofile, so non-login shells such as multiplexer panes get it too.
+export PATH="$HOME/.local/bin:$PATH"

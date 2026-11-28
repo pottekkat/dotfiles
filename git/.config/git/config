@@ -7,10 +7,13 @@
 [user]
 	email = navendu@apache.org
 	name = Navendu Pottekkat
-	signingkey = DE0F662B8EBBDAB4
 [push]
 	autoSetupRemote = true
 [commit]
 	gpgsign = true
 [tag]
 	gpgSign = true
+# Machine-specific settings (signing key, gpg and gh paths) live in an untracked
+# local file, so each machine keeps its own without the shared config diverging.
+[include]
+	path = ~/.config/git/config.local
