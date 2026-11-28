@@ -203,5 +203,6 @@ show_agent_labels_on_pane_borders = true
 # resume_agents_on_restore defaults to true, and the claude integration is
 # installed at v7 against a v6 minimum, so panes come back with their Claude
 # sessions attached whether or not this is set.
+agent_panel_sort = "spaces"
 [experimental]
 pane_history = true
