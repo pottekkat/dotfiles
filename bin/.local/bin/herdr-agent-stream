@@ -4,11 +4,28 @@
 Written for the Hammerspoon menu bar item on the Mac, which runs this over
 SSH and reads stdout line by line.
 
+Why the events are a hint and `agent.list` is the clock
+------------------------------------------------------
+`pane.updated` fires on terminal *output*, and agent status is not derived from
+output on any cadence tied to it. Measured on a live session: an agent went
+`working -> done` with **no event of any kind in the preceding 162 seconds**.
+Herdr works the status out for itself, and says nothing when it changes.
+
+So an event-driven rebuild does not merely lag, it misses the edge entirely:
+the agent falls silent at the moment it finishes, the last output event (if any)
+arrives before the status has moved, and nothing further ever fires. The only
+thing that ever delivered a finished agent was the heartbeat -- which is the
+multi-second gap between an agent's own sound and this stream reporting it.
+
+`agent.list` is the only thing that actually knows, so poll it. It costs 0.2ms
+on the Mac and 2.5ms on a loaded 16-agent box, so a 1s poll is roughly 0.25% of
+one core: cheap enough that the events are now only an optimisation. They still
+arrive sooner than the next tick for pane create/close, so they are kept as a
+hint that pulls the next poll forward.
+
 Why full snapshots instead of transitions
 -----------------------------------------
-`pane.updated` fires on terminal *output*, not on state changes, so a naive
-subscriber sees a dozen identical "working" events per second. The obvious fix
-is to diff against a last-known map and emit transitions -- but then the
+A diff against a last-known map would be smaller on the wire, but then the
 consumer holds a state machine, and a dropped SSH link leaves it permanently
 out of sync with no way to notice.
 
@@ -54,7 +71,11 @@ SUBSCRIPTIONS = [
     {"type": "workspace.closed"},
 ]
 
-DEBOUNCE = 0.4  # seconds to keep collecting events before rebuilding
+# How soon a status change reaches the menu bar. This is the whole latency
+# budget now, because nothing else detects a change. Keep it a cheap call: poll
+# `agent.list` only, and build the full snapshot (which shells out for vitals)
+# just when there is something to send.
+POLL = 1.0
 HEARTBEAT = 15.0  # seconds; also refreshes load/memory and keeps SSH warm
 
 
@@ -215,8 +236,7 @@ def agents():
     return rows
 
 
-def snapshot():
-    rows = agents()
+def snapshot(rows):
     return {
         "t": "snap",
         "ts": time.time(),
@@ -227,11 +247,15 @@ def snapshot():
     }
 
 
-def identity(snap):
+def identity(rows):
     """What counts as a real change. Deliberately excludes vitals and ts --
-    load average moves constantly and would defeat the dedupe entirely."""
+    load average moves constantly and would defeat the dedupe entirely.
+
+    Computed from `agent.list` rows alone so the fast poll never has to touch
+    vitals or workspace names to find out whether anything happened.
+    """
     return json.dumps(
-        [(a["name"], a["status"], a["pane"], a["workspace"], a["focused"]) for a in snap["agents"]],
+        [(a["name"], a["status"], a["pane"], a["workspace"], a["focused"]) for a in rows],
         sort_keys=True,
     )
 
@@ -248,14 +272,15 @@ def main():
         (json.dumps({"id": "sub", "method": "events.subscribe", "params": {"subscriptions": SUBSCRIPTIONS}}) + "\n").encode()
     )
 
-    last = snapshot()
-    last_id = identity(last)
-    emit(last)
+    rows = agents()
+    last_id = identity(rows)
+    emit(snapshot(rows))
     last_beat = time.time()
+    last_poll = last_beat
 
-    pending = None  # deadline for a debounced rebuild
     buf = b""
     sub.settimeout(0.25)
+    hint = False  # an event arrived; poll now rather than at the next tick
 
     while True:
         try:
@@ -266,34 +291,41 @@ def main():
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 if line.strip():
-                    # The payload is irrelevant -- any of these events means
-                    # "state may have moved", and agent.list is the source of
-                    # truth. This keeps the script immune to payload changes.
-                    pending = time.time() + DEBOUNCE
+                    # The payload is irrelevant, and so is which event it was:
+                    # any of them means "look again sooner". agent.list is the
+                    # only source of truth. This keeps the script immune to
+                    # payload changes, and to events that never come.
+                    hint = True
         except socket.timeout:
             pass
 
         now = time.time()
-        due_change = pending is not None and now >= pending
         due_beat = now - last_beat >= HEARTBEAT
-        if not (due_change or due_beat):
+        if not (hint or due_beat or now - last_poll >= POLL):
             continue
+        hint = False
+        last_poll = now
 
-        pending = None
         try:
-            snap = snapshot()
+            rows = agents()
         except Exception as e:
             print(json.dumps({"t": "error", "ts": now, "msg": str(e)}), flush=True)
             time.sleep(1)
             continue
 
-        ident = identity(snap)
-        if due_change and ident != last_id:
-            emit(snap)
-            last_id, last_beat = ident, now
-        elif due_beat:
-            emit(snap)
-            last_id, last_beat = ident, now
+        ident = identity(rows)
+        if ident == last_id and not due_beat:
+            continue
+
+        try:
+            snap = snapshot(rows)
+        except Exception as e:
+            print(json.dumps({"t": "error", "ts": now, "msg": str(e)}), flush=True)
+            time.sleep(1)
+            continue
+
+        emit(snap)
+        last_id, last_beat = ident, now
 
 
 if __name__ == "__main__":
