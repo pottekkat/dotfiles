@@ -1,0 +1,14 @@
+# Rex "Moss Cathedral" (the Rex app's dark theme), taken from
+# /Applications/Rex.app/.../SuperDesignTokens.bundle/.../themes.json
+[theme]
+name = "rex-moss-cathedral"
+
+[colors]
+AlertInfo = "#74bd74"   # success
+AlertWarn = "#cdb35e"   # warning
+AlertError = "#d4756b"  # danger
+Annotation = "#8fd48f"  # accent
+Base = "#c6d5c2"        # text
+Guidance = "#828f80"    # text-secondary
+Important = "#d4756b"   # danger
+Title = "#8fd48f"       # accent

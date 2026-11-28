@@ -5,4 +5,4 @@ keymap_mode = "vim-normal"
 records = true
 
 [theme]
-name = "catppuccin-mocha-mauve"
+name = "rex-moss-cathedral"

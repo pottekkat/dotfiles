@@ -2,7 +2,8 @@
 
 # Theme names gained capitals and spaces; the old "catppuccin-macchiato" now
 # fails silently. `ghostty +list-themes` is the authority.
-theme = Catppuccin Mocha
+# Rex "Moss Cathedral" palette, defined in ./themes/rex-moss-cathedral.
+theme = rex-moss-cathedral
 macos-icon = blueprint
 
 # Fonts
