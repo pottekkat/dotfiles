@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""agent: start, find, read, message and restart the agents in Rex blocks on this host.
+
+An agent is a Rex block with a label. The label is the agent's name and its
+address: scripts and other agents reach it by that name, never by a block id.
+A label only has to be unique inside its session. When two sessions share one
+(each team's coordinator is `coord`), write SESSION/LABEL, as in `hive/coord`.
+
+  agent ls [-a]                  agents: name, state, program, session:window
+  agent state NAME               working | blocked | done | idle | none
+                                 (done = finished a turn nobody has looked at yet)
+  agent read NAME [-n 40]        last N lines of its screen
+  agent tell NAME TEXT...        paste TEXT as one message and press enter
+  agent tell NAME - < file       ...the message from stdin
+  agent wait NAME [--until done,idle] [--settle S] [--timeout S]
+  agent spawn NAME (--here | -s SESSION (-w WINDOW | -t NEWTAB)) [-c DIR] [--model M]
+              [--prompt TEXT | --prompt-file F] [-- EXTRA CLAUDE FLAGS]
+  agent restart NAME [--model M] [--fresh] [--say TEXT] [--now]
+              [--resume SID [-- EXTRA CLAUDE FLAGS]]
+  agent run NAME CMD...          type a shell command into a block sitting at its shell
+  agent session NAME             its Claude session id and resume command
+  agent pid NAME | where NAME
+  agent whoami                   SESSION/LABEL of the block this runs in ($REX_BLOCK)
+  agent ls --json                the same list as JSON, for scripts
+
+`tell` waits for the agent to be idle (up to --wait, default 600 s) because a
+note typed into a working Claude only queues behind the current turn. --now
+sends at once and lets it queue. A blocked agent (on a permission or question
+prompt) is never typed into: read it and answer the prompt first.
+
+`restart` resumes the same conversation from Rex's own resume record, so the
+model and flags survive; --model swaps the model, --fresh starts a new
+conversation with the same flags. It waits for the agent to be idle first.
+A Claude that has exited has no resume record; pass --resume SID (agent
+session prints it while it runs) to start that conversation again in the
+block's shell.
+"""
+import argparse, json, os, shlex, subprocess, sys, time
+
+REX = "rex"
+SHELLS = {"zsh", "bash", "sh", "fish", "-zsh", "-bash"}
+DEFAULT_FLAGS = ["--dangerously-skip-permissions"]
+
+
+def rex(*args, check=True):
+    p = subprocess.run([REX, *args], capture_output=True, text=True)
+    if check and p.returncode != 0:
+        sys.exit(f"agent: rex {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
+    return p.stdout
+
+
+def rexj(*args, check=True):
+    out = rex(*args, check=check)
+    try:
+        return json.loads(out) if out.strip() else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def sessions():
+    return rexj("session", "ls", "--json").get("sessions", [])
+
+
+def blocks(sess):
+    return rexj("block", "ls", "-s", sess["session_id"], "--json", "--short=false").get("blocks", [])
+
+
+def window_labels(sess):
+    info = rexj("session", "inspect", sess["session_id"], "--json", check=False)
+    return {w["window_id"]: (w.get("label") or str(i)) for i, w in enumerate(info.get("windows", []), 1)}
+
+
+def terminals():
+    for s in sessions():
+        for b in blocks(s):
+            if b.get("flavor", "").startswith("com.superlogical.terminal"):
+                yield s, b
+
+
+def find(name):
+    sess_label, _, label = name.rpartition("/")
+    return [(s, b) for s, b in terminals()
+            if b.get("label") == label and (not sess_label or s.get("label") == sess_label)]
+
+
+def resolve(name):
+    hits = find(name)
+    if not hits:
+        sys.exit(f"agent: no block labeled {name!r} (agent ls lists them)")
+    if len(hits) > 1:
+        sys.exit(f"agent: {name!r} is ambiguous; use one of: "
+                 + ", ".join(f"{s['label']}/{b['label']}" for s, b in hits))
+    return hits[0]
+
+
+def call(bid, method):
+    return rexj("block", "call", "-b", bid, method, check=False)
+
+
+def status(bid):
+    recs = call(bid, "program_status").get("records", [])
+    if not recs:
+        return "none", ""
+    r = max(recs, key=lambda r: r.get("updated_at", ""))
+    return r.get("state", "none"), r.get("effective_app") or r.get("app", "")
+
+
+def foreground(bid):
+    return call(bid, "process").get("foreground") or {}
+
+
+def at_shell(bid):
+    fg = foreground(bid)
+    return (fg.get("argv0") or fg.get("name") or "").lstrip("-") in {s.lstrip("-") for s in SHELLS}
+
+
+def resume_cmd(bid):
+    recs = [r for r in call(bid, "program_resume_records").get("records", []) if r.get("command")]
+    recs.sort(key=lambda r: (r.get("chosen", False), r.get("reported_at", "")))
+    return recs[-1]["command"] if recs else None
+
+
+def capture(bid, n):
+    return "\n".join(rex("capture", "-b", bid, "--trim").rstrip("\n").split("\n")[-n:])
+
+
+def wait(bid, until, timeout, settle=0):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = status(bid)[0]
+        if st in until:
+            if not settle:
+                return st
+            time.sleep(settle)
+            if status(bid)[0] in until:
+                return st
+        time.sleep(5)
+    return None
+
+
+def paste(bid, text):
+    rex("send", "-b", bid, "\x1b[200~" + text + "\x1b[201~")
+    time.sleep(1.5)
+    rex("send-key", "-b", bid, "enter")
+
+
+def type_line(bid, line):
+    rex("send", "-b", bid, line)
+    rex("send-key", "-b", bid, "enter")
+
+
+def tell(bid, name, text, now=False, wait_s=600):
+    st, app = status(bid)
+    if st == "blocked":
+        sys.exit(f"agent: {name} is blocked on a prompt; answer it first (agent read {name})")
+    if not now and st == "working" and wait(bid, {"idle", "done"}, wait_s, settle=3) is None:
+        sys.exit(f"agent: {name} still working after {wait_s}s; not sent (--now queues it behind the turn)")
+    paste(bid, text)
+    if now or app not in ("claude-code", "codex"):
+        return
+    for _ in range(4):  # a paste into a busy composer sometimes eats the enter
+        time.sleep(4)
+        if status(bid)[0] in ("working", "blocked"):
+            return
+    rex("send-key", "-b", bid, "enter")
+
+
+def with_model(cmd, model):
+    out, skip = [], False
+    for i, a in enumerate(cmd):
+        if skip:
+            skip = False
+            continue
+        if a == "--model":
+            skip = True
+            continue
+        if a.startswith("--model="):
+            continue
+        out.append(a)
+    return out[:1] + ["--model", model] + out[1:] if model else out
+
+
+def without_resume(cmd):
+    out, skip = [], False
+    for a in cmd:
+        if skip:
+            skip = False
+            continue
+        if a in ("--resume", "-r"):
+            skip = True
+            continue
+        out.append(a)
+    return out
+
+
+def wait_ready(bid, timeout=60):
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(3)
+        if status(bid)[0] in ("idle", "done"):
+            return True
+    return False
+
+
+# ---- commands ---------------------------------------------------------------
+
+def cmd_ls(a):
+    rows = []
+    for s in sessions():
+        wins = window_labels(s)
+        for b in blocks(s):
+            if not b.get("flavor", "").startswith("com.superlogical.terminal"):
+                continue
+            st, app = status(b["block_id"])
+            prog = app or (foreground(b["block_id"]).get("argv0") or "")
+            if not a.all and st == "none" and prog.lstrip("-") in {x.lstrip("-") for x in SHELLS}:
+                continue
+            rows.append((b.get("label", ""), st, prog, f"{s['label']}:{wins.get(b.get('window_id'), '?')}"))
+    if a.json:
+        return print(json.dumps([dict(zip(("name", "state", "program", "where"), r)) for r in rows]))
+    head = ("NAME", "STATE", "PROGRAM", "WHERE")
+    w = [max(len(r[i]) for r in rows + [head]) for i in range(4)]
+    for r in [head] + rows:
+        print("  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip())
+
+
+def cmd_whoami(a):
+    me = os.environ.get("REX_BLOCK")
+    if not me:
+        sys.exit("agent: not in a Rex block (no $REX_BLOCK)")
+    for s, b in terminals():
+        if b["block_id"] == me:
+            return print(f"{s['label']}/{b.get('label', '')}")
+    sys.exit(f"agent: {me} not found")
+
+
+def cmd_state(a):
+    print(status(resolve(a.name)[1]["block_id"])[0])
+
+
+def cmd_read(a):
+    print(capture(resolve(a.name)[1]["block_id"], a.n))
+
+
+def cmd_where(a):
+    s, b = resolve(a.name)
+    print(b["block_id"], s["label"], s["session_id"])
+
+
+def cmd_pid(a):
+    fg = foreground(resolve(a.name)[1]["block_id"])
+    if not fg:
+        sys.exit("agent: no foreground process")
+    print(fg.get("pid"), fg.get("argv0"))
+
+
+def cmd_session(a):
+    cmd = resume_cmd(resolve(a.name)[1]["block_id"])
+    if not cmd:
+        sys.exit(f"agent: {a.name} has no resume record (not a running Claude?)")
+    sid = cmd[cmd.index("--resume") + 1] if "--resume" in cmd else ""
+    print(sid)
+    print(shlex.join(cmd))
+
+
+def cmd_wait(a):
+    st = wait(resolve(a.name)[1]["block_id"], set(a.until.split(",")), a.timeout, a.settle)
+    if st is None:
+        sys.exit(f"agent: {a.name} not {a.until} after {a.timeout}s")
+    print(st)
+
+
+def cmd_tell(a):
+    text = (sys.stdin.read() if a.text == ["-"] else " ".join(a.text)).strip("\n")
+    if not text.strip():
+        sys.exit("agent: empty message")
+    _, b = resolve(a.name)
+    tell(b["block_id"], a.name, text, a.now, a.wait)
+
+
+def cmd_run(a):
+    _, b = resolve(a.name)
+    if not at_shell(b["block_id"]):
+        sys.exit(f"agent: {a.name} is running {foreground(b['block_id']).get('argv0')}, not a shell")
+    type_line(b["block_id"], " ".join(a.cmd))
+
+
+def cmd_spawn(a):
+    if a.here:
+        me = os.environ.get("REX_BLOCK")
+        hit = next(((s, b) for s, b in terminals() if b["block_id"] == me), None) if me else None
+        if not hit:
+            sys.exit("agent: --here needs to run inside a Rex block")
+        a.session = hit[0]["label"]
+        a.cwd = a.cwd or os.getcwd()
+    elif not a.session:
+        sys.exit("agent: spawn needs -s SESSION (or --here)")
+    if find(a.name if "/" in a.name else f"{a.session}/{a.name}"):
+        sys.exit(f"agent: {a.session}/{a.name} already exists")
+    sess = next((s for s in sessions() if s["label"] == a.session), None)
+    cwd = a.cwd or "."
+    if a.tab:
+        if sess is None:
+            r = rexj("new", a.session, "-c", cwd, "--window", a.tab, "--json")
+            bid = r["initial_windows"][0]["block_ids"][0]
+        else:
+            r = rexj("window", "new", a.tab, "-s", a.session, "-c", cwd, "--focus=false", "--json")
+            bid = (r.get("block_ids") or [None])[0] or r.get("block_id")
+            if not bid:  # older shapes: find the window's only block
+                wid = r.get("window_id")
+                bid = next(b["block_id"] for b in blocks(next(s for s in sessions() if s["label"] == a.session))
+                           if b.get("window_id") == wid)
+        rex("block", "rename", "-s", a.session, bid, a.name)
+    else:
+        if sess is None:
+            sys.exit(f"agent: no session {a.session!r}; pass -t TAB to create it")
+        if a.here:
+            anchor = os.environ["REX_BLOCK"]
+        else:
+            info = rexj("session", "inspect", sess["session_id"], "--json")
+            win = next((w for w in info.get("windows", []) if w.get("label") == a.window), None)
+            if not win:
+                sys.exit(f"agent: no window {a.window!r} in {a.session}")
+            anchor = a.anchor and resolve(f"{a.session}/{a.anchor}")[1]["block_id"] or win["focused_block_id"]
+        r = rexj("split", "-s", a.session, "-b", anchor, "--split", a.split, "--label", a.name,
+                 "-c", cwd, "--focus=false", "--json")
+        bid = r.get("block_id") or (r.get("block_ids") or [None])[0]
+        if not bid:
+            bid = resolve(f"{a.session}/{a.name}")[1]["block_id"]
+    if a.shell:
+        return print(bid)
+    time.sleep(1.5)
+    cmd = ["claude", *DEFAULT_FLAGS, "--model", a.model, "--name", a.name, *a.extra]
+    if a.resume:
+        cmd += ["--resume", a.resume]
+    type_line(bid, shlex.join(cmd))
+    if not wait_ready(bid, 90):
+        print(f"agent: {a.name} started but has not reported idle yet; check with agent read {a.name}", file=sys.stderr)
+    prompt = open(a.prompt_file).read() if a.prompt_file else a.prompt
+    if prompt:
+        tell(bid, a.name, prompt.strip("\n"))
+    print(bid)
+
+
+def cmd_restart(a):
+    _, b = resolve(a.name)
+    bid = b["block_id"]
+    cmd = resume_cmd(bid)
+    if a.resume:
+        if cmd and not at_shell(bid):
+            sys.exit(f"agent: {a.name} is still running; restart it without --resume")
+        cmd = ["claude", *DEFAULT_FLAGS, "--model", a.model or "claude-opus-5-5", "--name", a.name.rpartition("/")[2],
+               *a.extra, "--resume", a.resume]
+    if not cmd:
+        sys.exit(f"agent: {a.name} has no resume record; pass --resume SID or start it with agent run")
+    if a.fresh:
+        cmd = without_resume(cmd)
+    cmd = with_model(cmd, a.model)
+    if not a.now and status(bid)[0] == "working" and wait(bid, {"idle", "done"}, 3600, settle=30) is None:
+        sys.exit(f"agent: {a.name} stayed busy for an hour; not restarted")
+    fg = foreground(bid)
+    if fg and not at_shell(bid):
+        subprocess.run(["kill", str(fg["pid"])])
+        end = time.time() + 30
+        while time.time() < end and not at_shell(bid):
+            time.sleep(1)
+        if not at_shell(bid):
+            sys.exit(f"agent: {a.name} did not return to its shell after kill {fg['pid']}")
+        time.sleep(1)
+    type_line(bid, shlex.join(cmd))
+    if not wait_ready(bid, 90):
+        sys.exit(f"agent: {a.name} restarted but has not reported idle; agent read {a.name}")
+    if a.say:
+        tell(bid, a.name, a.say)
+    print(shlex.join(cmd))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="agent", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("ls"); s.add_argument("-a", "--all", action="store_true", help="include plain shells")
+    s.add_argument("--json", action="store_true"); s.set_defaults(f=cmd_ls)
+    s = sub.add_parser("whoami"); s.set_defaults(f=cmd_whoami)
+    for n, f in (("state", cmd_state), ("where", cmd_where), ("pid", cmd_pid), ("session", cmd_session)):
+        s = sub.add_parser(n); s.add_argument("name"); s.set_defaults(f=f)
+    s = sub.add_parser("read"); s.add_argument("name"); s.add_argument("-n", type=int, default=40); s.set_defaults(f=cmd_read)
+    s = sub.add_parser("wait"); s.add_argument("name"); s.add_argument("--until", default="done,idle")
+    s.add_argument("--timeout", type=int, default=3600); s.add_argument("--settle", type=int, default=0); s.set_defaults(f=cmd_wait)
+    s = sub.add_parser("tell"); s.add_argument("name"); s.add_argument("text", nargs="+")
+    s.add_argument("--now", action="store_true"); s.add_argument("--wait", type=int, default=600); s.set_defaults(f=cmd_tell)
+    s = sub.add_parser("run"); s.add_argument("name"); s.add_argument("cmd", nargs="+"); s.set_defaults(f=cmd_run)
+    s = sub.add_parser("spawn"); s.add_argument("name"); s.add_argument("-s", "--session")
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("-w", "--window", help="split into this existing window (tab)")
+    g.add_argument("-t", "--tab", help="open a new window (tab) with this name")
+    g.add_argument("--here", action="store_true", help="split next to the block this runs in")
+    s.add_argument("--anchor", help="label of the block to split next to (default: the window's focused block)")
+    s.add_argument("--split", default="right", choices=["right", "left", "above", "below"])
+    s.add_argument("-c", "--cwd"); s.add_argument("--model", default="claude-opus-5-5")
+    s.add_argument("--resume", help="resume this Claude session id instead of starting fresh")
+    s.add_argument("--prompt"); s.add_argument("--prompt-file")
+    s.add_argument("--shell", action="store_true", help="just the labeled shell, no claude")
+    s.add_argument("extra", nargs="*", help="extra claude flags after --"); s.set_defaults(f=cmd_spawn)
+    s = sub.add_parser("restart"); s.add_argument("name"); s.add_argument("--model"); s.add_argument("--fresh", action="store_true")
+    s.add_argument("--say"); s.add_argument("--now", action="store_true")
+    s.add_argument("--resume", help="session id, for a Claude that has exited")
+    s.add_argument("extra", nargs="*", help="extra claude flags after --, with --resume"); s.set_defaults(f=cmd_restart)
+    argv, extra = sys.argv[1:], []
+    # argparse cannot fill a trailing nargs="*" after options, so take the claude
+    # flags after "--" ourselves (spawn and restart only; run keeps its own "--").
+    if argv[:1] in (["spawn"], ["restart"]) and "--" in argv:
+        i = argv.index("--"); argv, extra = argv[:i], argv[i + 1:]
+    a = p.parse_args(argv)
+    if extra:
+        a.extra = (a.extra or []) + extra
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()
