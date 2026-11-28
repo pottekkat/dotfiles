@@ -24,6 +24,35 @@ vim.o.mouse = 'a'
 -- Don't show the mode, since it's already in the status line
 vim.o.showmode = false
 
+-- The box has no X display, and herdr spawns panes from its own server rather
+-- than sshd, so SSH_TTY is unset and Neovim's OSC 52 auto-detection never
+-- fires. Without this there is no provider at all -- xclip is installed but has
+-- nothing to talk to. OSC 52 hands the yank to the terminal, which relays it
+-- box -> herdr server -> ssh -> herdr client -> Ghostty -> macOS clipboard.
+--
+-- Paste deliberately does not use OSC 52. Reading the clipboard means querying
+-- the terminal and waiting for a reply; measured through this stack it times
+-- out after 10s and returns empty, which would stall every p under
+-- unnamedplus. Returning the unnamed register is instant, and cmd+v still
+-- pastes the Mac clipboard because Ghostty sends it as ordinary keystrokes.
+--
+-- Guarded so macOS keeps its native pbcopy provider.
+if vim.fn.has 'mac' == 0 and vim.env.DISPLAY == nil and vim.env.WAYLAND_DISPLAY == nil then
+  local osc52 = require 'vim.ui.clipboard.osc52'
+  vim.g.clipboard = {
+    name = 'OSC 52',
+    copy = { ['+'] = osc52.copy '+', ['*'] = osc52.copy '*' },
+    paste = {
+      ['+'] = function()
+        return vim.split(vim.fn.getreg '"', '\n')
+      end,
+      ['*'] = function()
+        return vim.split(vim.fn.getreg '"', '\n')
+      end,
+    },
+  }
+end
+
 -- Sync clipboard between OS and Neovim.
 --  Schedule the setting after `UiEnter` because it can increase startup-time.
 --  See `:help 'clipboard'`
