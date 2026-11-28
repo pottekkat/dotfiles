@@ -43,6 +43,10 @@ DEFAULT_FLAGS = ["--dangerously-skip-permissions"]
 
 
 def rex(*args, check=True):
+    # Inside a Rex block, a bare -b is looked up only in that block's own
+    # session, so name the target block's session too (Rex accepts a block id).
+    if "-b" in args and "-s" not in args:
+        args = ("-s", args[args.index("-b") + 1], *args)
     p = subprocess.run([REX, *args], capture_output=True, text=True)
     if check and p.returncode != 0:
         sys.exit(f"agent: rex {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
