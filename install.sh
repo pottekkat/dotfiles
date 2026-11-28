@@ -1,6 +1,7 @@
 stow atuin
 stow bin
 stow git
+stow hammerspoon
 stow gh
 stow ghostty
 stow herdr
