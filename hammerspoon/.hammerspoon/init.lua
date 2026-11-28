@@ -147,21 +147,6 @@ hs.loadSpoon("Caffeine")
 spoon.Caffeine:start()
 spoon.Caffeine:bindHotkeys({ toggle = { { "cmd", "alt", "ctrl" }, "C" } })
 
--- herdr agents in the menu bar (box + local), fed by a pushed JSON stream.
-herdr = require("herdr")
-herdr.start()
-
--- Reload discards the Lua state without terminating anything it started, so
--- the previous state's `hs.task` objects vanish while their processes keep
--- running -- an orphaned ssh holding a connection and polling the box once a
--- second, with nothing left to read it or stop it. Every reload left another
--- one behind. This is the only hook that runs first.
-hs.shutdownCallback = function()
-  if herdr and herdr.stop then
-    pcall(herdr.stop)
-  end
-end
-
 -- Initialize
 -- drawAccentLine()
 hs.alert.show("Hammerspoon loaded")

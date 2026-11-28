@@ -24,11 +24,11 @@ vim.o.mouse = 'a'
 -- Don't show the mode, since it's already in the status line
 vim.o.showmode = false
 
--- The box has no X display, and herdr spawns panes from its own server rather
+-- The box has no X display, and Rex spawns blocks from its own server rather
 -- than sshd, so SSH_TTY is unset and Neovim's OSC 52 auto-detection never
 -- fires. Without this there is no provider at all -- xclip is installed but has
 -- nothing to talk to. OSC 52 hands the yank to the terminal, which relays it
--- box -> herdr server -> ssh -> herdr client -> Ghostty -> macOS clipboard.
+-- through the multiplexer and ssh to the Mac's terminal and its clipboard.
 --
 -- Paste deliberately does not use OSC 52. Reading the clipboard means querying
 -- the terminal and waiting for a reply; measured through this stack it times
