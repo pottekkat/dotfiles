@@ -81,5 +81,50 @@ hl('TelescopePromptBorder', { fg = p.fg_dim })
 hl('TelescopeTitle', { fg = p.accent, bold = true })
 hl('TelescopeSelection', { fg = p.fg_bright, bg = p.selection })
 hl('TelescopeMatching', { fg = p.accent, bold = true })
+-- base16 paints the statusline mode badges blue/teal/etc., which reads as
+-- catppuccin. Use Rex's greens for the common modes, warm tones for the rest.
+local mode = function(group, color) hl(group, { fg = p.bg, bg = color, bold = true }) end
+mode('MiniStatuslineModeNormal', p.accent)
+mode('MiniStatuslineModeInsert', p.mint)
+mode('MiniStatuslineModeVisual', p.yellow)
+mode('MiniStatuslineModeReplace', p.red)
+mode('MiniStatuslineModeCommand', p.orange)
+mode('MiniStatuslineModeOther', p.teal)
+
+-- base16 maps warnings to base0E, which is the keyword green here, so a
+-- warning looked like a keyword. Warnings are yellow, as in Rex.
+hl('DiagnosticWarn', { fg = p.yellow })
+hl('DiagnosticFloatingWarn', { fg = p.yellow, bg = p.bg_alt })
+hl('DiagnosticSignWarn', { fg = p.yellow })
+hl('DiagnosticUnderlineWarn', { undercurl = true, sp = p.yellow })
+hl('WarningMsg', { fg = p.yellow })
+-- Signs sit on the plain background, not on a raised strip.
+hl('DiagnosticSignError', { fg = p.red })
+hl('DiagnosticSignHint', { fg = p.blue })
+hl('DiagnosticSignInfo', { fg = p.teal })
+hl('DiagnosticSignOk', { fg = p.mint })
+-- Errors undercurled, inline diagnostics italic and quiet.
+hl('DiagnosticUnderlineError', { undercurl = true, sp = p.red })
+for name, color in pairs { Error = p.red, Warn = p.yellow, Info = p.teal, Hint = p.blue, Ok = p.mint } do
+  hl('DiagnosticVirtualText' .. name, { fg = color, italic = true })
+end
+hl('LspInlayHint', { fg = p.comment, bg = p.bg_alt, italic = true })
+
+-- Plugins base16 doesn't know about.
+hl('CopilotSuggestion', { fg = p.comment, italic = true })
+hl('TreesitterContext', { bg = p.bg_alt })
+hl('TreesitterContextLineNumber', { fg = p.accent, bg = p.bg_alt })
+hl('TreesitterContextBottom', { underline = true, sp = '#2e382e' })
+hl('BlinkCmpMenuBorder', { link = 'FloatBorder' })
+hl('BlinkCmpDocBorder', { link = 'FloatBorder' })
+hl('BlinkCmpSignatureHelpBorder', { link = 'FloatBorder' })
+hl('BlinkCmpLabelMatch', { fg = p.accent, bold = true })
+hl('FidgetTitle', { fg = p.accent, bold = true })
+hl('FidgetTask', { fg = p.comment })
+
+-- Headings and the file tree in the accent green rather than blue.
+hl('Title', { fg = p.accent, bold = true })
+hl('Directory', { fg = p.teal })
+hl('NeoTreeRootName', { fg = p.accent, bold = true })
 
 vim.g.colors_name = 'rex-moss-cathedral'
