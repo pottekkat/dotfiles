@@ -852,11 +852,9 @@ require('lazy').setup({
 })
 
 -- Color scheme. Set after lazy.setup so every plugin it needs (mini.nvim for
--- rex-moss-cathedral) is loaded. Inside a Rex terminal use the Rex theme
--- (colors/rex-moss-cathedral.lua), everywhere else catppuccin, so the same
--- dotfiles work on machines that haven't moved to Rex yet.
-local in_rex = vim.env.TERM == 'xterm-rex' or vim.env.REX_BLOCK ~= nil
-vim.cmd.colorscheme(in_rex and 'rex-moss-cathedral' or 'catppuccin')
+-- rex-moss-cathedral) is loaded. Always the Rex theme
+-- (colors/rex-moss-cathedral.lua), inside Rex or not.
+vim.cmd.colorscheme 'rex-moss-cathedral'
 
 -- The line beneath this is called `modeline`. See `:help modeline`
 -- vim: ts=2 sts=2 sw=2 et
